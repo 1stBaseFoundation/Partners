@@ -1,22 +1,42 @@
 <?php
 /**
  * SAMPLE TRANSACTION SCRIPT - PHP VERSION (Exchange-Ready)
- * 
+ *
  * Complete transaction workflow with exchange-grade features:
  * - Backend API for all crypto operations (NO PHP crypto libraries!)
  * - UTXO lock tracking (prevents double-spends)
  * - Proper accounting for withdrawals
- * 
+ *
  * Uncomment "extension=curl" in php.ini to enable curl extension
- * 
+ *
+ * ONE script, TWO sender account types. The wallet created by
+ * sample_wallet.php has a legacy account and a post-quantum (PQ) account
+ * derived from the same recovery phrase. Which path runs is decided by
+ * WALLET_ADDRESS:
+ *   - Legacy address: version 1 transaction, signed via
+ *     POST /wallet/sign-transaction with the legacy private key. If the
+ *     recipient is a PQ ("FIRST...") address the output is type P2PQ, so a
+ *     legacy wallet can fund a PQ wallet in this same flow.
+ *   - PQ ("FIRST...") address: version 2 transaction, P2PQ outputs only
+ *     (payment and change), signed via POST /wallet/sign-transaction-pq
+ *     by re-deriving the ML-DSA-44 key from FIRSTBASE_MNEMONIC. A PQ sender
+ *     requires a PQ recipient.
+ *
  * Features:
  * 1. Fetches UTXOs from blockchain indexer
  * 2. Filters out locked UTXOs (pending + confirmed <10 blocks)
  * 3. Signs transaction via backend (canonical hash)
  * 4. Broadcasts to mempool
  * 5. Returns the canonical on-chain tx hash for confirmation tracking
- * 
- * Usage: php sample_transaction.php
+ *
+ * Configuration (environment variables override the test defaults below):
+ *   FIRSTBASE_WALLET_ADDRESS   sender address (legacy or FIRST...)
+ *   FIRSTBASE_MNEMONIC         recovery phrase (required for PQ senders)
+ *   FIRSTBASE_PRIVATE_KEY      legacy private key (legacy senders only)
+ *   FIRSTBASE_PUBLIC_KEY       legacy public key (legacy senders only)
+ *   FIRSTBASE_RECIPIENT        recipient address
+ *
+ * Usage: php sample_transaction_V2.php
  */
 
 // ==========================================
@@ -27,16 +47,35 @@ define('API_BASE', 'http://localhost:3001/api');
 define('EXPLORER_API', 'http://localhost:3003/api');
 define('MEMPOOL_API', 'http://localhost:4003/api');
 
-// Test wallet credentials (provided by user)
-define('WALLET_ADDRESS', '149JLju5whdijtyJCgjd8ujaGyURaSzh4U');
-define('PRIVATE_KEY', '45fba9c7e4b8b098924fd7ab2eca2074d4ff5fda57c9c4ed4a74124b2824f81f');
-define('PUBLIC_KEY', '020e028dd3dc4ed28886b307941fcc9a9b335e9842e6b8f6303f7dcb066d676266');
+// Wallet credentials. The defaults are the legacy test wallet; override them
+// with the environment variables documented above. For a PQ sender set
+// FIRSTBASE_WALLET_ADDRESS to the "postQuantum.address" printed by
+// sample_wallet.php and FIRSTBASE_MNEMONIC to the wallet recovery phrase.
+define('WALLET_ADDRESS', getenv('FIRSTBASE_WALLET_ADDRESS') ?: '149JLju5whdijtyJCgjd8ujaGyURaSzh4U');
+define('PRIVATE_KEY', getenv('FIRSTBASE_PRIVATE_KEY') ?: '45fba9c7e4b8b098924fd7ab2eca2074d4ff5fda57c9c4ed4a74124b2824f81f');
+define('PUBLIC_KEY', getenv('FIRSTBASE_PUBLIC_KEY') ?: '020e028dd3dc4ed28886b307941fcc9a9b335e9842e6b8f6303f7dcb066d676266');
+define('MNEMONIC', getenv('FIRSTBASE_MNEMONIC') ?: '');
 
 // Transaction Details
-define('RECIPIENT_ADDRESS', '1NkiztfDVMRtYzBP7rj2KhP4P3yiCFn7jB');
+define('RECIPIENT_ADDRESS', getenv('FIRSTBASE_RECIPIENT') ?: '1NkiztfDVMRtYzBP7rj2KhP4P3yiCFn7jB');
 define('AMOUNT_TO_SEND', 1000000); // units
-define('CUSTOM_FEE', 20000); // units 
+define('CUSTOM_FEE', 20000); // units
 define('UTXO_COUNT_SUFFIX', ' UTXOs\n');
+
+// The sender path is decided by the sender address format. PQ addresses are
+// checksummed "FIRST..." strings (see sample_wallet.php); anything else is
+// treated as a legacy address.
+$isPqSender = str_starts_with(WALLET_ADDRESS, 'FIRST');
+$isPqRecipient = str_starts_with(RECIPIENT_ADDRESS, 'FIRST');
+
+if ($isPqSender && MNEMONIC === '') {
+    die("❌ PQ sender selected (FIRST...), but no recovery phrase is configured.\n" .
+        "   Set FIRSTBASE_MNEMONIC to the phrase printed by sample_wallet.php.\n");
+}
+if ($isPqSender && !$isPqRecipient) {
+    die("❌ PQ transactions require a PQ (FIRST...) recipient: P2PQ outputs are the only\n" .
+        "   spendable outputs a PQ sender can create. Use a legacy sender to pay a legacy address.\n");
+}
 
 // ==========================================
 // UTILITY FUNCTIONS
@@ -83,8 +122,12 @@ echo str_repeat('=', 60) . "\n\n";
 echo "👤 Step 1: Wallet Information\n";
 echo "──────────────────────────────────────────\n";
 echo "   Address: " . WALLET_ADDRESS . "\n";
-echo "   PubKey:  " . substr(PUBLIC_KEY, 0, 32) . "...\n";
-echo "   PrivKey: [HIDDEN]\n\n";
+echo "   Type:    " . ($isPqSender ? "Post-quantum (ML-DSA-44, P2PQ)" : "Legacy (secp256k1)") . "\n";
+if (!$isPqSender) {
+    echo "   PubKey:  " . substr(PUBLIC_KEY, 0, 32) . "...\n";
+    echo "   PrivKey: [HIDDEN]\n";
+}
+echo "   Recipient: " . RECIPIENT_ADDRESS . ($isPqRecipient ? " (PQ / P2PQ)" : "") . "\n\n";
 
 // Step 2: Fetch UTXOs from Indexer (with retry)
 echo "🔍 Step 2: Fetch UTXOs from Indexer\n";
@@ -240,12 +283,18 @@ $inputs = array_map(function($utxo) {
     ];
 }, $selectedUtxos);
 
-// Build outputs
+// Build outputs. Destination type follows the recipient address format:
+// FIRST... recipients get P2PQ outputs, legacy recipients get P2PKH.
+// (A PQ sender always has a FIRST... recipient here; the guard above dies
+// otherwise, and the change output returns to the sender's own type.)
+$recipientType = $isPqRecipient ? 'P2PQ' : 'P2PKH';
+$senderType = $isPqSender ? 'P2PQ' : 'P2PKH';
+
 $outputs = [
     [
         'value' => AMOUNT_TO_SEND,
         'address' => RECIPIENT_ADDRESS,
-        'type' => 'P2PKH',
+        'type' => $recipientType,
         'scriptPubKey' => '',
         'tag' => ''
     ]
@@ -256,14 +305,15 @@ if ($changeAmount > 2000) {
     $outputs[] = [
         'value' => $changeAmount,
         'address' => WALLET_ADDRESS,
-        'type' => 'P2PKH',
+        'type' => $senderType,
         'scriptPubKey' => '',
         'tag' => ''
     ];
 }
 
+// PQ spends are version 2 transactions; legacy spends stay version 1.
 $unsignedTransaction = [
-    'version' => 1,
+    'version' => $isPqSender ? 2 : 1,
     'type' => 'transfer',
     'inputs' => $inputs,
     'outputs' => $outputs,
@@ -277,13 +327,36 @@ echo "   Outputs: " . count($outputs) . "\n\n";
 echo "🔏 Step 5: Sign Transaction (via Backend API)\n";
 echo "──────────────────────────────────────────\n";
 
-$signRequest = [
-    'privateKey' => PRIVATE_KEY,
-    'publicKey' => PUBLIC_KEY,
-    'transaction' => $unsignedTransaction
-];
+if ($isPqSender) {
+    // PQ path: the node re-derives the ML-DSA-44 key from the recovery phrase
+    // and signs the version 2 transaction. previousOutputs tells the signer
+    // which stored outputs the inputs spend; the mempool re-verifies them.
+    // Only ever send the phrase to your own local node (see README).
+    $previousOutputs = array_map(function($utxo) {
+        return [
+            'txid' => $utxo['txid'],
+            'vout' => $utxo['vout'],
+            'address' => $utxo['address'] ?? WALLET_ADDRESS,
+            'value' => $utxo['value'],
+            'type' => $utxo['type'] ?? 'P2PQ'
+        ];
+    }, $selectedUtxos);
 
-$signResponse = httpRequest(API_BASE . "/wallet/sign-transaction", 'POST', $signRequest);
+    $signRequest = [
+        'mnemonic' => MNEMONIC,
+        'transaction' => $unsignedTransaction,
+        'previousOutputs' => $previousOutputs
+    ];
+    $signResponse = httpRequest(API_BASE . "/wallet/sign-transaction-pq", 'POST', $signRequest);
+} else {
+    // Legacy path: sign with the secp256k1 private key.
+    $signRequest = [
+        'privateKey' => PRIVATE_KEY,
+        'publicKey' => PUBLIC_KEY,
+        'transaction' => $unsignedTransaction
+    ];
+    $signResponse = httpRequest(API_BASE . "/wallet/sign-transaction", 'POST', $signRequest);
+}
 
 if (!$signResponse || !$signResponse['success']) {
     $error = $signResponse['error'] ?? 'Unknown error';
