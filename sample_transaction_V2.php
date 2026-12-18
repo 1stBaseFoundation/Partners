@@ -62,6 +62,14 @@ define('AMOUNT_TO_SEND', 1000000); // units
 define('CUSTOM_FEE', 20000); // units
 define('UTXO_COUNT_SUFFIX', ' UTXOs\n');
 
+// Per-transaction input caps (see "UTXO input limits" in README.md). The cap
+// is on the number of inputs, not the amount: every PQ input repeats the
+// ML-DSA-44 signature (2420 B) and public key (1312 B), so a PQ transaction
+// reaches the 1 MB block/mempool size limit at 136 inputs, while a legacy
+// transaction (539 B/input) is wallet-capped at 1500.
+define('MAX_INPUTS_LEGACY', 1500);
+define('MAX_INPUTS_PQ', 136);
+
 // The sender path is decided by the sender address format. PQ addresses are
 // checksummed "FIRST..." strings (see sample_wallet.php); anything else is
 // treated as a legacy address.
@@ -254,13 +262,21 @@ usort($utxos, function($a, $b) {
 });
 
 $targetAmount = AMOUNT_TO_SEND + CUSTOM_FEE;
+$maxInputs = $isPqSender ? MAX_INPUTS_PQ : MAX_INPUTS_LEGACY;
 $selectedUtxos = [];
 $totalInput = 0;
 
 foreach ($utxos as $utxo) {
+    if (count($selectedUtxos) >= $maxInputs) break;
     $selectedUtxos[] = $utxo;
     $totalInput += $utxo['value'];
     if ($totalInput >= $targetAmount) break;
+}
+
+if ($totalInput < $targetAmount && count($selectedUtxos) >= $maxInputs && count($utxos) > $maxInputs) {
+    die("❌ Transaction would exceed the {$maxInputs}-input limit for " . ($isPqSender ? "PQ" : "legacy") . " senders.\n" .
+        "   The wallet holds {$totalInput} units across the first {$maxInputs} UTXOs, but the rest are unreachable in one transaction.\n" .
+        "   Split the payment into multiple transactions, or consolidate UTXOs into fewer, larger outputs first (see README \"UTXO input limits\").\n");
 }
 
 if ($totalInput < $targetAmount) {
