@@ -19,6 +19,23 @@ API, so the phrase must never be sent to a third-party or remote node. The PQ
 secret key is never returned by the API and cannot be exported — PQ signing
 re-derives it from the recovery phrase.
 
+## Key material: what the API returns for each account
+
+`POST /wallet/create?includeKeys=true` and `POST /wallet/recover` return the
+**legacy** private/public key only. The **PQ** account returns its address,
+public key and metadata — **never a private/secret key**:
+
+| Account | Returned by the API | Not returned |
+| --- | --- | --- |
+| Legacy (secp256k1) | `privateKey`, `publicKey`, `address` (keys with `includeKeys=true`) | — |
+| PQ (`FIRST...`, ML-DSA-44) | `postQuantum.address`, `postQuantum.publicKey`, `postQuantum.algorithm`, `postQuantum.addressVersion`, `postQuantum.accountIndex`, `postQuantum.addressIndex` | **PQ secret key** — derived on the node from the recovery phrase at signing time |
+
+This is deliberate: the ML-DSA-44 secret key is re-derived deterministically
+from the recovery phrase and wiped after each signing call. There is **no PQ
+private-key environment variable or API field**; the recovery phrase is the PQ
+signing credential. `FIRSTBASE_PRIVATE_KEY` / `FIRSTBASE_PUBLIC_KEY` apply to
+legacy senders only and are ignored for PQ senders.
+
 ## 1. sample_wallet.php
 
 Creates one wallet from one recovery phrase, then recovers it from the phrase
@@ -30,14 +47,18 @@ php sample_wallet.php [API base URL]   # default http://localhost:3001/api
 
 Output includes:
 
-- `Mnemonic` — the recovery phrase (master secret for both accounts, store it safely)
+- `Mnemonic` — the recovery phrase (master secret for both accounts and the PQ
+  signing credential; store it safely)
 - `Legacy address` + legacy private/public key (returned with `includeKeys=true`)
 - `PQ address` (`postQuantum.address`, starts with `FIRST`), `PQ algorithm`
   (`ML-DSA-44`, address version 1) and the PQ public key (`postQuantum.publicKey`)
+- No PQ private key — the script prints `PQ private key: (not exported — derived
+  from mnemonic at signing)` because the API never returns the PQ secret key
 
 `POST /wallet/create` returns the PQ account as `wallet.postQuantum`
 (`address`, `publicKey`, `algorithm`, `addressVersion`, `accountIndex`,
 `addressIndex`). The same fields are returned by `POST /wallet/recover`.
+`postQuantum` never includes a secret/private key.
 
 ## 2. sample_transaction_V2.php
 
@@ -54,9 +75,9 @@ test defaults:
 | Variable | Meaning |
 | --- | --- |
 | `FIRSTBASE_WALLET_ADDRESS` | Sender address (legacy or `FIRST...`) |
-| `FIRSTBASE_MNEMONIC` | Recovery phrase (required for PQ senders) |
-| `FIRSTBASE_PRIVATE_KEY` | Legacy private key (legacy senders only) |
-| `FIRSTBASE_PUBLIC_KEY` | Legacy public key (legacy senders only) |
+| `FIRSTBASE_MNEMONIC` | Recovery phrase — **the PQ signing key** (required for PQ senders; the node re-derives the ML-DSA-44 secret key from it for each `POST /wallet/sign-transaction-pq` call, so no PQ private-key variable exists) |
+| `FIRSTBASE_PRIVATE_KEY` | Legacy private key (legacy senders only; ignored for PQ senders) |
+| `FIRSTBASE_PUBLIC_KEY` | Legacy public key (legacy senders only; ignored for PQ senders) |
 | `FIRSTBASE_RECIPIENT` | Recipient address |
 
 The sender path is chosen by `WALLET_ADDRESS`:
@@ -69,7 +90,9 @@ The sender path is chosen by `WALLET_ADDRESS`:
   (payment and change), signed via `POST /wallet/sign-transaction-pq`. The
   request is `{ mnemonic, accountIndex?, addressIndex?, transaction,
   previousOutputs }`, where `previousOutputs` are the UTXOs being spent as
-  returned by the explorer. The response mirrors the legacy signer:
+  returned by the explorer. There is no PQ private key: the node re-derives the
+  ML-DSA-44 secret key from `mnemonic` for the signing call only. The response
+  mirrors the legacy signer:
   `{ success, signedTransaction, signature, publicKey, txHash }`. A PQ sender
   requires a PQ recipient (the script stops if given a legacy one).
 

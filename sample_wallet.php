@@ -11,7 +11,8 @@
  * This script then recovers the wallet from the phrase and verifies that
  * both accounts are reproduced exactly. The PQ secret key is never returned
  * by the API and cannot be exported: PQ signing re-derives it from the
- * phrase (see sample_transaction_V2.php).
+ * phrase (see sample_transaction_V2.php). Only the legacy private/public
+ * key pair is included when the create call passes includeKeys=true.
  *
  * Usage: php sample_wallet.php [API base URL]
  *        (default http://localhost:3001/api)
@@ -84,6 +85,9 @@ try {
     echo "🔐 PQ algorithm:      " . ($pq['algorithm'] ?? '') .
          " (address version " . ($pq['addressVersion'] ?? '') . ")\n";
     echo "🔑 PQ public key:     " . $pq['publicKey'] . "\n";
+    // The API never returns the PQ secret key: it is re-derived from the
+    // mnemonic on the node for each /wallet/sign-transaction-pq call.
+    echo "🔑 PQ private key:    (not exported — derived from mnemonic at signing)\n";
 
     // 2. Recover from the phrase alone and verify both accounts reproduce.
     $recovered = requestWallet($apiBase . '/wallet/recover', [

@@ -31,7 +31,8 @@
  *
  * Configuration (environment variables override the test defaults below):
  *   FIRSTBASE_WALLET_ADDRESS   sender address (legacy or FIRST...)
- *   FIRSTBASE_MNEMONIC         recovery phrase (required for PQ senders)
+ *   FIRSTBASE_MNEMONIC         recovery phrase — the PQ signing key (required
+ *                              for PQ senders; there is no PQ private key)
  *   FIRSTBASE_PRIVATE_KEY      legacy private key (legacy senders only)
  *   FIRSTBASE_PUBLIC_KEY       legacy public key (legacy senders only)
  *   FIRSTBASE_RECIPIENT        recipient address
@@ -51,6 +52,9 @@ define('MEMPOOL_API', 'http://localhost:4003/api');
 // with the environment variables documented above. For a PQ sender set
 // FIRSTBASE_WALLET_ADDRESS to the "postQuantum.address" printed by
 // sample_wallet.php and FIRSTBASE_MNEMONIC to the wallet recovery phrase.
+// The API never returns a PQ private key (no such env var): the node
+// re-derives the ML-DSA-44 secret key from the mnemonic at signing time.
+// PRIVATE_KEY / PUBLIC_KEY are legacy-only and ignored for PQ senders.
 define('WALLET_ADDRESS', getenv('FIRSTBASE_WALLET_ADDRESS') ?: '149JLju5whdijtyJCgjd8ujaGyURaSzh4U');
 define('PRIVATE_KEY', getenv('FIRSTBASE_PRIVATE_KEY') ?: '45fba9c7e4b8b098924fd7ab2eca2074d4ff5fda57c9c4ed4a74124b2824f81f');
 define('PUBLIC_KEY', getenv('FIRSTBASE_PUBLIC_KEY') ?: '020e028dd3dc4ed28886b307941fcc9a9b335e9842e6b8f6303f7dcb066d676266');
