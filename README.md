@@ -80,3 +80,63 @@ are spendable again after 10 confirmations.
 > **Activation:** PQ (`P2PQ`) transactions are only admitted once the chain
 > reaches the PQ activation height. Before that, the mempool rejects them
 > with `PQ_INACTIVE`.
+
+## UTXO input limits (integrators and exchanges: read this)
+
+**A transaction is limited by how many inputs it spends, not by the amount
+it sends.** Transactions must fit the 1 MB block/mempool size limit, and
+every input repeats its signature and public key. One signature is made per
+transaction, but it is repeated in every input:
+
+| Sender type | Max inputs per transaction | Serialized size per input |
+| --- | ---: | ---: |
+| Legacy (secp256k1) | **1,500** | ~539 bytes |
+| PQ (ML-DSA-44, `FIRST...`) | **133** | ~7,716 bytes (block shape) |
+
+A PQ input carries the ML-DSA-44 signature (2,420 bytes, 4,840 hex chars)
+and public key (1,312 bytes, 2,624 hex chars) **in every input**, which is
+why the PQ cap is ~11× lower than the legacy cap for the same byte limit.
+There is no signature aggregation in ML-DSA-44, so this does not improve
+with a "batch signer" — one signature per transaction is already how it
+works; the size cost is per-input repetition. The PQ cap carries headroom
+below the raw 1 MB division (136 inputs measured over the miner's block-fit
+cap and were skipped indefinitely), hence 133.
+
+### What this means in FIRST amounts — examples only
+
+Because the cap is on inputs, the maximum sendable amount depends on the
+values of the UTXOs being spent, not on a fixed FIRST figure:
+
+- Wallets funded with typical mining-dust UTXOs (0.1 FIRST each): the
+  largest single transaction is ~150 FIRST (legacy, 1,500 inputs) or
+  ~13.3 FIRST (PQ, 133 inputs), minus fees.
+- Wallets holding a few large UTXOs (the usual exchange pattern) are
+  unaffected: a withdrawal funded by a handful of large inputs is nowhere
+  near either cap, at any amount.
+
+> The official wallet enforces these limits the same way: if you request
+> more than the cap allows, the amount is automatically reduced to the
+> largest value spendable within the input cap, with the warning
+> *"Too much mining dust, limited to X FIRST per Transaction"*, where X is
+> computed from that wallet's own UTXOs.
+
+### Guidance for exchanges and custodians
+
+- **Count inputs before signing.** If coin selection needs more than
+  1,500 inputs (legacy) or 133 inputs (PQ), the transaction will not fit
+  and must be split — or the UTXOs consolidated first (below).
+  `sample_transaction_V2.php` enforces this and stops with an explanatory
+  error rather than building an oversized transaction.
+- **Prefer fewest-inputs selection** (largest-first, as in the sample
+  script). Smallest-first/dust-first selection reaches the cap fastest.
+- **Consolidate dust proactively.** Run periodic consolidation
+  transactions (spend many small UTXOs back to your own address in batches
+  of at most 1,500 legacy / 133 PQ inputs) during low-traffic periods, and
+  alert when a hot wallet's UTXO count grows large — for PQ wallets,
+  treat ~100 UTXOs as an early-warning threshold. Consolidation itself
+  costs fees, so batch it.
+- **Do not distribute mining dust to customers.** Pay withdrawals from
+  consolidated, larger UTXOs; sweeping miners' 0.1 FIRST outputs directly
+  into customer withdrawals fragments the wallet toward the caps above.
+- **Deposits:** many small deposits accumulate UTXO count even when the
+  balance is large. Monitor UTXO count per address, not just balance.
