@@ -35,6 +35,10 @@
  *   FIRSTBASE_PRIVATE_KEY      legacy private key (legacy senders only)
  *   FIRSTBASE_PUBLIC_KEY       legacy public key (legacy senders only)
  *   FIRSTBASE_RECIPIENT        recipient address
+ *   FIRSTBASE_CHANGE_ADDRESS   optional change address; when the recipient is
+ *                              PQ it must be a FIRST... address (defaults to
+ *                              the sender's PQ account derived from
+ *                              FIRSTBASE_MNEMONIC when supplied)
  *
  * Usage: php sample_transaction_V2.php
  */
@@ -304,10 +308,38 @@ $inputs = array_map(function($utxo) {
 
 // Build outputs. Destination type follows the recipient address format:
 // FIRST... recipients get P2PQ outputs, legacy recipients get P2PKH.
-// (A PQ sender always has a FIRST... recipient here; the guard above dies
-// otherwise, and the change output returns to the sender's own type.)
+// Consensus requires a transaction with ANY P2PQ output to have only
+// P2PQ/MESSAGE outputs, so a legacy sender paying a PQ recipient must send
+// its change to a PQ address too (not back to its legacy P2PKH address).
 $recipientType = $isPqRecipient ? 'P2PQ' : 'P2PKH';
-$senderType = $isPqSender ? 'P2PQ' : 'P2PKH';
+
+// Resolve the change address. A PQ sender's change returns to its own PQ
+// address. A legacy sender paying a PQ recipient needs a PQ change address:
+// take FIRSTBASE_CHANGE_ADDRESS, or derive the sender's PQ account from
+// FIRSTBASE_MNEMONIC via /wallet/recover. With no PQ change address there is
+// no valid change output (the transaction would be rejected).
+$changeAddress = getenv('FIRSTBASE_CHANGE_ADDRESS') ?: '';
+if ($changeAddress === '') {
+    if ($isPqSender || !$isPqRecipient) {
+        $changeAddress = WALLET_ADDRESS;
+    } elseif (MNEMONIC !== '') {
+        $recoverResponse = httpRequest(API_BASE . '/wallet/recover', 'POST', ['mnemonic' => MNEMONIC]);
+        $changeAddress = $recoverResponse['wallet']['postQuantum']['address'] ?? '';
+    }
+    if ($changeAddress === '') {
+        die("❌ A legacy sender paying a PQ recipient needs a PQ change address.\n" .
+            "   Set FIRSTBASE_CHANGE_ADDRESS to your FIRST... (PQ) address, or set\n" .
+            "   FIRSTBASE_MNEMONIC so the script can derive it via /wallet/recover.\n");
+    }
+}
+$changeIsPq = str_starts_with($changeAddress, 'FIRST');
+if ($isPqRecipient && !$changeIsPq) {
+    die("❌ A PQ payment requires a PQ (FIRST...) change address; FIRSTBASE_CHANGE_ADDRESS is not one.\n");
+}
+if (!$isPqRecipient && $changeIsPq) {
+    die("❌ A legacy payment requires a legacy change address; FIRSTBASE_CHANGE_ADDRESS is a PQ address.\n");
+}
+$changeType = $changeIsPq ? 'P2PQ' : 'P2PKH';
 
 $outputs = [
     [
@@ -323,8 +355,8 @@ $outputs = [
 if ($changeAmount > 2000) {
     $outputs[] = [
         'value' => $changeAmount,
-        'address' => WALLET_ADDRESS,
-        'type' => $senderType,
+        'address' => $changeAddress,
+        'type' => $changeType,
         'scriptPubKey' => '',
         'tag' => ''
     ];
