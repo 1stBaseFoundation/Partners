@@ -58,13 +58,18 @@ test defaults:
 | `FIRSTBASE_PRIVATE_KEY` | Legacy private key (legacy senders only) |
 | `FIRSTBASE_PUBLIC_KEY` | Legacy public key (legacy senders only) |
 | `FIRSTBASE_RECIPIENT` | Recipient address |
+| `FIRSTBASE_CHANGE_ADDRESS` | Optional change address. Must be a `FIRST...` address when the recipient is PQ; for a legacy sender paying a PQ recipient it defaults to the sender's PQ account derived from `FIRSTBASE_MNEMONIC` via `POST /wallet/recover` |
 
 The sender path is chosen by `WALLET_ADDRESS`:
 
 - **Legacy sender** — version 1 transaction signed via
   `POST /wallet/sign-transaction`. If the recipient is a `FIRST...` address
-  the output is type `P2PQ`, so a legacy wallet can fund a PQ wallet in this
-  same flow.
+  the outputs are type `P2PQ`, so a legacy wallet can fund a PQ wallet in this
+  same flow. Consensus requires any transaction with a `P2PQ` output to have
+  only `P2PQ`/`MESSAGE` outputs, so change must also go to a PQ address — set
+  `FIRSTBASE_CHANGE_ADDRESS` to your `FIRST...` account, or set
+  `FIRSTBASE_MNEMONIC` so the script derives it. A legacy `P2PKH` change
+  output on a PQ payment is rejected with `INVALID_PQ_AUTHORIZATION`.
 - **PQ sender** (`FIRST...`) — version 2 transaction with `P2PQ` outputs only
   (payment and change), signed via `POST /wallet/sign-transaction-pq`. The
   request is `{ mnemonic, accountIndex?, addressIndex?, transaction,
