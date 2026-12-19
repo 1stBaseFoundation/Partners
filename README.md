@@ -91,14 +91,16 @@ transaction, but it is repeated in every input:
 | Sender type | Max inputs per transaction | Serialized size per input |
 | --- | ---: | ---: |
 | Legacy (secp256k1) | **1,500** | ~539 bytes |
-| PQ (ML-DSA-44, `FIRST...`) | **136** | ~7,703 bytes |
+| PQ (ML-DSA-44, `FIRST...`) | **133** | ~7,716 bytes (block shape) |
 
 A PQ input carries the ML-DSA-44 signature (2,420 bytes, 4,840 hex chars)
 and public key (1,312 bytes, 2,624 hex chars) **in every input**, which is
 why the PQ cap is ~11× lower than the legacy cap for the same byte limit.
 There is no signature aggregation in ML-DSA-44, so this does not improve
 with a "batch signer" — one signature per transaction is already how it
-works; the size cost is per-input repetition.
+works; the size cost is per-input repetition. The PQ cap carries headroom
+below the raw 1 MB division (136 inputs measured over the miner's block-fit
+cap and were skipped indefinitely), hence 133.
 
 ### What this means in FIRST amounts — examples only
 
@@ -107,7 +109,7 @@ values of the UTXOs being spent, not on a fixed FIRST figure:
 
 - Wallets funded with typical mining-dust UTXOs (0.1 FIRST each): the
   largest single transaction is ~150 FIRST (legacy, 1,500 inputs) or
-  ~13.6 FIRST (PQ, 136 inputs), minus fees.
+  ~13.3 FIRST (PQ, 133 inputs), minus fees.
 - Wallets holding a few large UTXOs (the usual exchange pattern) are
   unaffected: a withdrawal funded by a handful of large inputs is nowhere
   near either cap, at any amount.
@@ -121,7 +123,7 @@ values of the UTXOs being spent, not on a fixed FIRST figure:
 ### Guidance for exchanges and custodians
 
 - **Count inputs before signing.** If coin selection needs more than
-  1,500 inputs (legacy) or 136 inputs (PQ), the transaction will not fit
+  1,500 inputs (legacy) or 133 inputs (PQ), the transaction will not fit
   and must be split — or the UTXOs consolidated first (below).
   `sample_transaction_V2.php` enforces this and stops with an explanatory
   error rather than building an oversized transaction.
@@ -129,7 +131,7 @@ values of the UTXOs being spent, not on a fixed FIRST figure:
   script). Smallest-first/dust-first selection reaches the cap fastest.
 - **Consolidate dust proactively.** Run periodic consolidation
   transactions (spend many small UTXOs back to your own address in batches
-  of at most 1,500 legacy / 136 PQ inputs) during low-traffic periods, and
+  of at most 1,500 legacy / 133 PQ inputs) during low-traffic periods, and
   alert when a hot wallet's UTXO count grows large — for PQ wallets,
   treat ~100 UTXOs as an early-warning threshold. Consolidation itself
   costs fees, so batch it.

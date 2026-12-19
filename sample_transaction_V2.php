@@ -63,12 +63,15 @@ define('CUSTOM_FEE', 20000); // units
 define('UTXO_COUNT_SUFFIX', ' UTXOs\n');
 
 // Per-transaction input caps (see "UTXO input limits" in README.md). The cap
-// is on the number of inputs, not the amount: every PQ input repeats the
-// ML-DSA-44 signature (2420 B) and public key (1312 B), so a PQ transaction
-// reaches the 1 MB block/mempool size limit at 136 inputs, while a legacy
-// transaction (539 B/input) is wallet-capped at 1500.
+// is on the number of inputs, not the amount. Worked backwards from the 1 MB
+// block cap: a signed PQ input costs 7,716 bytes in block shape (2624-hex
+// pubkey + 4840-hex signature + input fields/normalization), so
+// floor((1048576 - 2048 FIT overhead - 16384 safety buffer - 1200 tx/output
+// overhead) / 7716) = 133 inputs. 136 inputs measured 1,049,776 B — over the
+// fit cap, so the miner skipped the tx indefinitely. Legacy inputs cost
+// ~539 B each, so the 1500 wallet cap binds long before 1 MB.
 define('MAX_INPUTS_LEGACY', 1500);
-define('MAX_INPUTS_PQ', 136);
+define('MAX_INPUTS_PQ', 133);
 
 // The sender path is decided by the sender address format. PQ addresses are
 // checksummed "FIRST..." strings (see sample_wallet.php); anything else is
